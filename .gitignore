@@ -1,0 +1,12 @@
+cat << 'EOF' > .gitignore
+# Variáveis de ambiente locais
+.env
+
+# Logs de execução
+*.log
+
+# Arquivos temporários e chaves privadas
+*.pem
+*.key
+.DS_Store
+EOF
