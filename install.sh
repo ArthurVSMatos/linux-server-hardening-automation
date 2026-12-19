@@ -65,6 +65,45 @@ main() {
   echo " Logs salvos em: ${LOG_FILE}"
   echo "========================================================"
 }
+#-------------------------SEC--------------------------------#
+load_env_safe() {
+  local env_file="$1"
+
+  # 1. Impede leitura se o arquivo for gravável por grupo ou outros (exige 600 ou 400)
+  local perms
+  perms=$(stat -c "%a" "$env_file")
+  if [[ "$perms" != "600" && "$perms" != "400" ]]; then
+    echo "[ERRO] Permissões inseguras em ${env_file} (${perms}). Execute: chmod 600 ${env_file}"
+    exit 1
+  fi
+
+  # 2. Allowlist estrita das variáveis aceitas pelo projeto
+  local allowed_keys="SERVER_NAME ADMIN_USER SSH_PORT SSH_PUB_KEY BACKUP_DIR RETENTION_DAYS"
+
+  # 3. Parser puro (trata tudo como string literal, nunca executa código)
+  while IFS='=' read -r key value || [[ -n "$key" ]]; do
+    # Ignora linhas vazias e comentários
+    [[ -z "$key" || "$key" =~ ^[[:space:]]*# ]] && continue
+
+    # Remove espaços em volta da chave
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+
+    # Valida se a chave está na allowlist
+    if [[ ! " ${allowed_keys} " =~ " ${key} " ]]; then
+      echo "[ERRO] Variável não permitida em ${env_file}: '${key}'"
+      exit 1
+    fi
+
+    # Remove espaços e aspas externas do valor sem usar eval
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    value="${value#\"}" ; value="${value%\"}"
+    value="${value#\'}" ; value="${value%\'}"
+
+    export "${key}=${value}"
+  done < "$env_file"
+}
 
 # Executa exibindo no terminal e gravando no arquivo de log
 main "$@" 2>&1 | tee -a "$LOG_FILE"
