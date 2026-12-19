@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -euo pipefail 
+#set -e = exit on error (quando algum comando falhar)
+#set -u = exit on unset variable (quando alguma variável não estiver definida)
+#set -o pipefail = exit on pipeline error (quando algum comando em um pipeline falhar)
 
 # Garante execução como root
+#O usuário root possui UID (User ID) igual a 0.
+#(EUID): determina a identidade utilizada para verificar permissões durante a execução.
 if [[ "$EUID" -ne 0 ]]; then
   echo "[ERRO] Este script deve ser executado como root."
   exit 1
 fi
 
+
+#O operador :? significa: Se a variável não estiver definida ou estiver vazia, gere um erro utilizando a mensagem informada.
 : "${ADMIN_USER:?Variável ADMIN_USER não definida}"
 : "${SERVER_NAME:?Variável SERVER_NAME não definida}"
 
