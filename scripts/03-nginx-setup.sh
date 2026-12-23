@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ==============================================================================
+# 03-nginx-setup.sh - Provisionamento e Hardening do Nginx
+# ==============================================================================
+# Responsabilidades:
+#   1. Fazer backup do estado atual do Nginx para rollback real em caso de falha.
+#   2. Aplicar cabeçalhos de segurança modernos e server_tokens off.
+#   3. Provisionar diretório web isolado e página estática customizada.
+#   4. Configurar Virtual Host, validar com nginx -t e recarregar o serviço.
+# ==============================================================================
+
 if [[ "$EUID" -ne 0 ]]; then
   echo "[ERRO] Este script deve ser executado como root."
   exit 1
@@ -11,20 +21,76 @@ fi
 WEB_ROOT="/var/www/hardened-app"
 NGINX_CONF_AVAIL="/etc/nginx/sites-available/hardened-app"
 NGINX_CONF_ENAB="/etc/nginx/sites-enabled/hardened-app"
+NGINX_DEFAULT_ENAB="/etc/nginx/sites-enabled/default"
 SECURITY_SNIPPET="/etc/nginx/conf.d/99-security-headers.conf"
 
-echo "[1/4] Configurando cabeçalhos de segurança globais no Nginx..."
-# Garante server_tokens off no nginx.conf principal sem duplicar a diretiva
-if grep -Eq '^\s*#?\s*server_tokens\s+' /etc/nginx/nginx.conf; then
-  sed -i -E 's/^\s*#?\s*server_tokens\s+.*/\tserver_tokens off;/' /etc/nginx/nginx.conf
+# Diretório temporário para backup do estado anterior do Nginx
+BACKUP_STATE_DIR="$(mktemp -d)"
+HAD_DEFAULT_LINK="false"
+HAD_AVAIL_CONF="false"
+HAD_ENAB_LINK="false"
+HAD_SEC_SNIPPET="false"
+
+# Salva o estado atual antes de qualquer modificação
+if [[ -L "${NGINX_DEFAULT_ENAB}" || -f "${NGINX_DEFAULT_ENAB}" ]]; then
+  HAD_DEFAULT_LINK="true"
+  cp -a "${NGINX_DEFAULT_ENAB}" "${BACKUP_STATE_DIR}/default"
 fi
 
+if [[ -f "${NGINX_CONF_AVAIL}" ]]; then
+  HAD_AVAIL_CONF="true"
+  cp -a "${NGINX_CONF_AVAIL}" "${BACKUP_STATE_DIR}/hardened-app.avail"
+fi
+
+if [[ -L "${NGINX_CONF_ENAB}" || -f "${NGINX_CONF_ENAB}" ]]; then
+  HAD_ENAB_LINK="true"
+  cp -a "${NGINX_CONF_ENAB}" "${BACKUP_STATE_DIR}/hardened-app.enab"
+fi
+
+if [[ -f "${SECURITY_SNIPPET}" ]]; then
+  HAD_SEC_SNIPPET="true"
+  cp -a "${SECURITY_SNIPPET}" "${BACKUP_STATE_DIR}/99-security-headers.conf"
+fi
+
+# Função de rollback real: restaura exatamente os arquivos e links anteriores
+rollback_nginx() {
+  echo "[ROLLBACK] Restaurando configuração anterior do Nginx..."
+
+  if [[ "${HAD_SEC_SNIPPET}" == "true" ]]; then
+    cp -a "${BACKUP_STATE_DIR}/99-security-headers.conf" "${SECURITY_SNIPPET}"
+  else
+    rm -f "${SECURITY_SNIPPET}"
+  fi
+
+  if [[ "${HAD_AVAIL_CONF}" == "true" ]]; then
+    cp -a "${BACKUP_STATE_DIR}/hardened-app.avail" "${NGINX_CONF_AVAIL}"
+  else
+    rm -f "${NGINX_CONF_AVAIL}"
+  fi
+
+  if [[ "${HAD_ENAB_LINK}" == "true" ]]; then
+    cp -a "${BACKUP_STATE_DIR}/hardened-app.enab" "${NGINX_CONF_ENAB}"
+  else
+    rm -f "${NGINX_CONF_ENAB}"
+  fi
+
+  if [[ "${HAD_DEFAULT_LINK}" == "true" ]]; then
+    cp -a "${BACKUP_STATE_DIR}/default" "${NGINX_DEFAULT_ENAB}"
+  fi
+
+  rm -rf "${BACKUP_STATE_DIR}"
+}
+
+echo "[1/4] Configurando cabeçalhos de segurança globais no Nginx..."
 cat << 'SEC_EOF' > "${SECURITY_SNIPPET}"
 # Managed by linux-server-hardening-automation
+server_tokens off;
+
 add_header X-Frame-Options "SAMEORIGIN" always;
 add_header X-Content-Type-Options "nosniff" always;
-add_header X-XSS-Protection "1; mode=block" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+add_header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline';" always;
 SEC_EOF
 
 echo "[2/4] Provisionando diretório web e página de status em ${WEB_ROOT}..."
@@ -87,16 +153,22 @@ server {
 }
 VHOST_EOF
 
-rm -f /etc/nginx/sites-enabled/default
+rm -f "${NGINX_DEFAULT_ENAB}"
 ln -sf "${NGINX_CONF_AVAIL}" "${NGINX_CONF_ENAB}"
 
 echo "[4/4] Validando sintaxe e recarregando Nginx..."
 if nginx -t; then
-  systemctl enable nginx
-  systemctl reload nginx || systemctl restart nginx
-  echo "[OK] Nginx validado e em execução."
+  if systemctl enable nginx && (systemctl reload nginx || systemctl restart nginx); then
+    rm -rf "${BACKUP_STATE_DIR}"
+    echo "[OK] Nginx validado e em execução."
+  else
+    echo "[ERRO] Falha ao recarregar/reiniciar o Nginx."
+    rollback_nginx
+    exit 1
+  fi
 else
   echo "[ERRO] Falha na validação do Nginx (nginx -t)."
+  rollback_nginx
   exit 1
 fi
 
