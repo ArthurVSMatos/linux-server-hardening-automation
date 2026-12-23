@@ -2,9 +2,9 @@
 
 ![CI Status](https://github.com/ArthurVSMatos/linux-server-hardening-automation/actions/workflows/ci.yml/badge.svg)
 
-Automação modular e idempotente em Bash para provisionamento padronizado, hardening de segurança, servidor web Nginx e rotina de backup/restore com validação de integridade em **Ubuntu Server 24.04 LTS**.
+Automação modular e idempotente em Bash para provisionamento padronizado, configuração de servidor web Nginx, segurança base e rotina de backup/restore em **Ubuntu Server 24.04 LTS**.
 
-O projeto aplica práticas de Engenharia DevOps desde a camada de orquestração — garantindo reprodutibilidade, carregamento seguro de configurações, validação *Fail-Fast* antes de alterar o servidor, rollback real em alterações críticas e testes automatizados em CI.
+O projeto aplica práticas de **Engenharia DevOps** de ponta a ponta — garantindo ambientes reproduzíveis, validação *Fail-Fast* antes de alterar o servidor, rollback automatizado em serviços críticos, observabilidade via logs e pipeline de CI para qualidade de código.
 
 ---
 
@@ -13,15 +13,16 @@ O projeto aplica práticas de Engenharia DevOps desde a camada de orquestração
 ```mermaid
 flowchart TD
     A["sudo ./install.sh"] --> B{"Root e Log 600"}
-    B --> C["load_env_safe<br/>Sem source/eval, bloqueia symlinks,<br/>valida UID e chmod 600"]
+    B --> C["load_env_safe<br/>Leitura segura do .env sem source/eval,<br/>valida UID, symlinks e chmod 600"]
     C --> D["validate_env_semantics<br/>Fail-Fast antes de alterar o SO"]
     D -->|Erro| X["Aborta sem modificar o servidor"]
     D -->|OK| M1["01-system-setup.sh<br/>Hostname, apt, pacotes, admin, sudoers e chave SSH"]
     M1 --> M2["02-security-hardening.sh<br/>UFW, OpenSSH com rollback e Fail2ban"]
-    M2 --> M3["03-nginx-setup.sh<br/>Headers modernos, server_tokens off e VHost com rollback"]
+    M2 --> M3["03-nginx-setup.sh<br/>Nginx, headers, VHost e rollback"]
     M3 --> M4["04-backup-automation.sh<br/>Backup atômico, SHA256, Restore e Cron 02:00"]
-    M4 --> Z["Servidor Provisionado e Auditável"]
+    M4 --> Z["Servidor Provisionado e Pronto para Operação"]
 ```
+
 ---
 
 ## Arquitetura e Módulos
@@ -30,26 +31,27 @@ O orquestrador `install.sh` carrega e valida as configurações antes de executa
 
 | Módulo | Responsabilidade | Principais Controles Aplicados |
 | :--- | :--- | :--- |
-| `install.sh` | Orquestração e segurança de entrada | Parser seguro de `.env` (sem `source`/`eval`), bloqueio de symlinks, validação de proprietário (UID), exigência de `chmod 600/400`, allowlist de variáveis, validação semântica *Fail-Fast* e log com permissão `600` em `/var/log/server-provisioning.log`. |
-| `01-system-setup.sh` | Provisionamento base do sistema | Definição de hostname, atualização não-interativa (`apt`), pacotes essenciais (`nginx`, `ufw`, `fail2ban`, `htop`, etc.), criação idempotente do usuário admin, resolução de home via `getent passwd` (sem `eval`), sudo seguro por padrão (`ENABLE_SUDO_NOPASSWD=false` com reconciliação via `visudo -cf`) e injeção de chave pública Ed25519. |
-| `02-security-hardening.sh` | Blindagem de acesso e rede | Firewall UFW aplicado **antes** do SSH (com `ufw --force reset` para idempotência total), hardening do OpenSSH (`/etc/ssh/sshd_config.d/99-hardening.conf` com `KbdInteractiveAuthentication no`, `sshd -t` e **rollback real** em caso de falha) e Fail2ban ajustado para Python 3.12 no Ubuntu 24.04. |
-| `03-nginx-setup.sh` | Servidor Web seguro | `server_tokens off`, cabeçalhos modernos (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), diretório isolado (`/var/www/hardened-app`), bloqueio de arquivos ocultos (`.env`, `.git`), página de status customizada e **rollback completo** se `nginx -t` ou o reload falhar. |
+| `install.sh` | Orquestração e validação de entrada | Parser próprio de `.env` (sem `source`/`eval`), bloqueio de symlinks, validação de proprietário (UID), exigência de `chmod 600/400`, allowlist de variáveis, validação semântica *Fail-Fast* e log centralizado em `/var/log/server-provisioning.log` (`chmod 600`). |
+| `01-system-setup.sh` | Provisionamento base do sistema | Definição de hostname, atualização não-interativa (`apt`), pacotes essenciais (`nginx`, `ufw`, `fail2ban`, `htop`, etc.), criação idempotente do usuário admin, resolução de home via `getent passwd` (sem `eval`), sudo configurável (`ENABLE_SUDO_NOPASSWD=false` com validação `visudo -cf`) e injeção de chave pública Ed25519. |
+| `02-security-hardening.sh` | Acesso remoto e rede | Firewall UFW aplicado **antes** do SSH (com `ufw --force reset` para idempotência total), configuração do OpenSSH (`/etc/ssh/sshd_config.d/99-hardening.conf` com `sshd -t` e **rollback real** em caso de falha) e Fail2ban ajustado para Python 3.12 no Ubuntu 24.04. |
+| `03-nginx-setup.sh` | Servidor Web | `server_tokens off`, cabeçalhos HTTP modernos (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), diretório isolado (`/var/www/hardened-app`), bloqueio de arquivos ocultos (`.env`, `.git`), página de status customizada e **rollback completo** se `nginx -t` ou o reload falhar. |
 | `04-backup-automation.sh` | Continuidade, retenção e restore | Backup atômico (`.tmp` → validação `tar -tzf` → `.tar.gz` + `.sha256`) de `/etc/nginx`, `/var/www/hardened-app` e `/var/log/nginx`; retenção aplicada apenas após backup validado; script operacional `/usr/local/bin/server-restore.sh`; permissões restritas (`700` no diretório, `600` nos arquivos/logs) e agendamento diário às 02:00 via `/etc/cron.d/server-backup`. |
 
 ---
 
-## Boas Práticas de Engenharia DevSecOps
+## Práticas de Engenharia DevOps Aplicadas
 
 * **Idempotência Real:** Todos os módulos podem ser reexecutados múltiplas vezes no mesmo servidor produzindo o mesmo estado final — incluindo reconciliação de `sudoers`, reset limpo de regras UFW e recriação previsível de configs e cronjobs.
-* **Execução Fail-Fast (`validate_env_semantics`):** Antes de modificar qualquer arquivo no servidor, o orquestrador valida o contrato de todas as variáveis:
+* **Confiabilidade e Rollback:** Alterações críticas em OpenSSH e Nginx são validadas antes da aplicação (`sshd -t`, `nginx -t`, `visudo -cf`) e contam com restauração automática da configuração anterior em caso de falha, evitando indisponibilidade ou perda de acesso ao servidor.
+* **Execução Fail-Fast (`validate_env_semantics`):** Antes de modificar qualquer recurso no servidor, o orquestrador valida o contrato de todas as variáveis de ambiente:
   * `SERVER_NAME`: hostname válido conforme RFC 1123 (máx. 253 caracteres).
   * `ADMIN_USER`: padrão POSIX de usuário Linux (bloqueando `root`).
   * `SSH_PORT`: inteiro válido entre `1` e `65535`.
   * `SSH_PUBLIC_KEY`: formato válido de chave pública OpenSSH (`ssh-ed25519`, `ssh-rsa` ou `ecdsa-sha2-nistp*`).
   * `BACKUP_DIR`: caminho absoluto restrito a diretórios seguros (`/var/backups`, `/opt`, `/srv`, `/mnt`, `/backup`) e sem *path traversal* (`..`).
   * `RETENTION_DAYS`: inteiro positivo entre `1` e `365`.
-* **Carregamento Seguro (`load_env_safe`):** Em vez de executar `source .env` como root, o instalador lê o arquivo como texto puro, rejeita symlinks, valida o UID proprietário, exige permissão `600/400` e exporta apenas variáveis da allowlist.
-* **CI Automatizado (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e suíte de testes automatizados com **Bats** (`tests/install.bats`).
+* **Carregamento Seguro de Configuração (`load_env_safe`):** Em vez de executar `source .env` como root, o instalador lê o arquivo como texto puro, rejeita symlinks, valida o UID proprietário, exige permissão `600/400` e exporta apenas variáveis da allowlist.
+* **Integração Contínua (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e testes automatizados com **Bats** (`tests/install.bats`).
 
 ---
 
@@ -63,13 +65,13 @@ linux-server-hardening-automation/
 ├── scripts/
 │   ├── 01-system-setup.sh          # Provisionamento base, usuário admin e chave SSH
 │   ├── 02-security-hardening.sh    # UFW, OpenSSH com rollback e Fail2ban
-│   ├── 03-nginx-setup.sh           # Nginx com headers modernos, VHost e rollback
+│   ├── 03-nginx-setup.sh           # Nginx, VHost, cabeçalhos e rollback
 │   └── 04-backup-automation.sh     # Backup atômico, SHA256, restore e Cron
 ├── tests/
-│   └── install.bats                # Testes automatizados de segurança e Fail-Fast
+│   └── install.bats                # Testes automatizados de validação e Fail-Fast
 ├── .env.example                    # Modelo de variáveis de ambiente
 ├── .gitignore                      # Impede versionamento do .env e artefatos locais
-├── install.sh                      # Orquestrador principal com camadas DevSecOps
+├── install.sh                      # Orquestrador principal do provisionamento
 └── README.md                       # Documentação do projeto
 ```
 
@@ -126,7 +128,7 @@ sudo apt-get update && sudo apt-get install -y shellcheck bats
 # Análise estática
 shellcheck -x --severity=warning install.sh scripts/*.sh
 
-# Testes automatizados de segurança e Fail-Fast
+# Testes automatizados de validação e Fail-Fast
 bats --tap tests/install.bats
 ```
 
@@ -134,17 +136,17 @@ bats --tap tests/install.bats
 
 ## Validação Pós-Provisionamento
 
-Após a execução na VM, valide os controles aplicados:
+Após a execução na VM, valide os serviços e controles operacionais:
 
 ```bash
 # 1. Acesso SSH com usuário administrador e chave Ed25519
 ssh -p 2222 devopsadmin@127.0.0.1
 
-# 2. Firewall UFW e proteção contra força bruta
+# 2. Firewall UFW e Fail2ban
 sudo ufw status verbose
 sudo fail2ban-client status sshd
 
-# 3. Servidor Web e cabeçalhos de segurança
+# 3. Servidor Web e cabeçalhos HTTP
 curl -I [http://127.0.0.1:8080](http://127.0.0.1:8080)
 
 # 4. Integridade do backup (SHA256 + tar) e agendamento no Cron
