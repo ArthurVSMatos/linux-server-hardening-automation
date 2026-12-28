@@ -188,6 +188,29 @@ Para o passo a passo completo de operação, restauração e troubleshooting, co
 ![Idempotency](docs/idempotency.png)
 ---
 
+## Auditoria, Healthcheck e Testes Automatizados
+
+O repositório conta com o script `scripts/05-healthcheck-audit.sh` (que pode ser instalado em `/usr/local/bin/server-audit.sh`) para auditar serviços críticos (`ufw`, `fail2ban`, `nginx`), regras de firewall (`22/tcp`, `80/tcp`, `443/tcp`), sintaxe do OpenSSH (`sshd -t`), jail `sshd` do Fail2ban, resposta HTTP local do Nginx, integridade SHA-256 do último backup em `/var/backups/nginx` e uso de disco (`/`).
+
+### Executar auditoria no servidor (`srv-web-prod-01`)
+
+```bash
+scp -P 2222 scripts/05-healthcheck-audit.sh devopsadmin@127.0.0.1:~/05-healthcheck-audit.sh
+ssh -p 2222 devopsadmin@127.0.0.1 "sudo install -o root -g root -m 0750 ~/05-healthcheck-audit.sh /usr/local/bin/server-audit.sh && rm -f ~/05-healthcheck-audit.sh && sudo /usr/local/bin/server-audit.sh"
+```
+
+* Retorna **exit `0`** quando não há falhas críticas (`CRIT == 0`), mesmo que existam avisos (`WARN`), e **exit `1`** quando algum item crítico falha (`CRIT > 0`).
+
+### Rodar lint e suíte de testes local (Bats + ShellCheck)
+
+```bash
+bash -n install.sh && for s in scripts/*.sh; do bash -n "$s"; done
+shellcheck -x --severity=warning install.sh scripts/*.sh tests/*.bats
+bats --tap tests/install.bats tests/healthcheck.bats
+```
+
+Essas mesmas validações de sintaxe, análise estática (`ShellCheck`) e testes (`Bats` em `tests/install.bats` e `tests/healthcheck.bats`) são executadas automaticamente no workflow em `.github/workflows/ci.yml`.
+
 ## Limitações Conhecidas
 
 - Projetado e testado especificamente para **Ubuntu Server 24.04 LTS** (não suporta distribuições baseadas em RPM/Rocky Linux sem adaptação de gerenciador de pacotes e firewall).
@@ -204,4 +227,4 @@ Para o passo a passo completo de operação, restauração e troubleshooting, co
 - [x] Rollback real para OpenSSH e Nginx + rotina operacional de restore com checksum SHA256.
 - [ ] Configuração automatizada de HTTPS/TLS no Nginx (Let's Encrypt / Certbot).
 - [ ] Replicação remota de backups fora do host de origem.
-- [ ] Script de healthcheck e auditoria automatizada de serviços e segurança.
+- [x] Script de healthcheck e auditoria automatizada de serviços e segurança.
