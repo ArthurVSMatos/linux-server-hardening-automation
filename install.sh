@@ -9,7 +9,7 @@ set -euo pipefail
 #   2. Carregar variáveis de .env.example e .env de forma segura (sem source/eval).
 #   3. Validar semanticamente todas as configurações (Fail-Fast).
 #   4. Executar sequencialmente os módulos numerados em scripts/.
-#   5. Registrar toda a saída em log com permissão restrita (600).
+#   5. Registrar toda a saída em log preservando o histórico com permissão 600.
 # ==============================================================================
 
 # Garante que o script seja executado como root
@@ -23,6 +23,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Arquivo centralizado de logs do provisionamento
 LOG_FILE="/var/log/server-provisioning.log"
+
+ensure_log_file() {
+  local log_file="$1"
+  local log_dir
+  log_dir="$(dirname "$log_file")"
+
+  install -d -m 0750 -o root -g root "$log_dir"
+  if [[ ! -e "$log_file" ]]; then
+    touch "$log_file"
+  fi
+  chown root:root "$log_file"
+  chmod 0600 "$log_file"
+}
 
 #-------------------------SEC: PARSER SEGURO DO .ENV-------------------------#
 load_env_safe() {
@@ -170,8 +183,8 @@ main() {
   echo "========================================================"
 }
 
-# Garante que o arquivo de log exista e tenha permissão restrita (600) antes da escrita
-install -m 600 /dev/null "$LOG_FILE" 2>/dev/null || chmod 600 "$LOG_FILE"
+# Prepara/preserva o arquivo de log com permissão restrita (600) sem apagar histórico
+ensure_log_file "$LOG_FILE"
 
 # Executa exibindo no terminal e gravando no arquivo de log (2>&1 captura erros também)
 main "$@" 2>&1 | tee -a "$LOG_FILE"

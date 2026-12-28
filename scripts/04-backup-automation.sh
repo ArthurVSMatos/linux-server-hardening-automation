@@ -5,9 +5,9 @@ set -euo pipefail
 # 04-backup-automation.sh - Continuidade, Integridade, Retenção e Restore
 # ==============================================================================
 # Responsabilidades:
-#   1. Preparar diretório de backups (700) e arquivo de log (600).
+#   1. Preparar diretório de backups (700) e preservar arquivo de log (600).
 #   2. Criar script de backup atômico com validação (tar -tzf) e SHA256.
-#   3. Criar script operacional de restore (/usr/local/bin/server-restore.sh).
+#   3. Criar script operacional seguro de restore (/usr/local/bin/server-restore.sh).
 #   4. Agendar execução diária no Cron e rodar um teste imediato.
 # ==============================================================================
 
@@ -25,10 +25,22 @@ RESTORE_SCRIPT="/usr/local/bin/server-restore.sh"
 CRON_FILE="/etc/cron.d/server-backup"
 BACKUP_LOG="/var/log/server-backup.log"
 
-echo "[1/4] Preparando diretório de backups (${BACKUP_DIR}) e arquivo de log..."
-mkdir -p "${BACKUP_DIR}"
-chmod 700 "${BACKUP_DIR}"
-install -m 600 /dev/null "${BACKUP_LOG}" 2>/dev/null || chmod 600 "${BACKUP_LOG}"
+ensure_log_file() {
+  local log_file="$1"
+  local log_dir
+  log_dir="$(dirname "${log_file}")"
+
+  install -d -m 0750 -o root -g root "${log_dir}"
+  if [[ ! -e "${log_file}" ]]; then
+    touch "${log_file}"
+  fi
+  chown root:root "${log_file}"
+  chmod 0600 "${log_file}"
+}
+
+echo "[1/4] Preparando diretório de backups (${BACKUP_DIR}) e preservando arquivo de log..."
+install -d -m 0700 -o root -g root "${BACKUP_DIR}"
+ensure_log_file "${BACKUP_LOG}"
 
 echo "[2/4] Criando scripts operacionais de backup e restore..."
 cat << BACKUP_EOF > "${BACKUP_SCRIPT}"
@@ -79,7 +91,7 @@ BACKUP_EOF
 
 chmod 750 "${BACKUP_SCRIPT}"
 
-# Script de restauração (heredoc com aspas simples para não expandir variáveis agora)
+# Script de restauração segura em área temporária (heredoc com aspas simples)
 cat << 'RESTORE_EOF' > "${RESTORE_SCRIPT}"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -96,25 +108,99 @@ if [[ -z "${ARCHIVE_PATH}" || ! -f "${ARCHIVE_PATH}" ]]; then
   exit 1
 fi
 
+STAGING_DIR="$(mktemp -d /tmp/server-restore.XXXXXX)"
+cleanup_staging() {
+  rm -rf -- "${STAGING_DIR}"
+}
+trap cleanup_staging EXIT
+
+validate_archive_entries() {
+  local archive="$1"
+  local line mode path_raw path_norm
+
+  # tar -tzvvf mostra tipo de arquivo no 1o caractere do modo (d, -, l, h, c, b, p, s)
+  # e o nome/link no último campo; rejeitamos qualquer link ou arquivo especial.
+  while IFS= read -r line; do
+    mode="${line%% *}"
+    path_raw="${line##* }"
+
+    # Rejeita links simbólicos/rígidos explicitamente indicados na saída verbose
+    if [[ "$line" == *" -> "* || "$line" == *" link to "* ]]; then
+      echo "[ERRO] Entrada de link detectada no backup (bloqueada): ${line}" >&2
+      return 1
+    fi
+
+    case "${mode:0:1}" in
+      d|-) ;;
+      *)
+        echo "[ERRO] Tipo de entrada não permitido (${mode}) no backup: ${path_raw}" >&2
+        return 1
+        ;;
+    esac
+
+    path_norm="${path_raw#./}"
+    path_norm="${path_norm#/}"
+
+    if [[ -z "${path_norm}" || "${path_norm}" == "." ]]; then
+      continue
+    fi
+
+    # Rejeita qualquer tentativa de path traversal
+    if [[ "/${path_norm}/" == *"/../"* || "${path_norm}" == ".." ]]; then
+      echo "[ERRO] Caminho inseguro (path traversal) no backup: ${path_raw}" >&2
+      return 1
+    fi
+
+    # Permite apenas diretórios/arquivos dentro do escopo esperado do backup
+    case "${path_norm}" in
+      etc/nginx|etc/nginx/*|var/www/hardened-app|var/www/hardened-app/*|var/log/nginx|var/log/nginx/*) ;;
+      *)
+        echo "[ERRO] Caminho fora do escopo permitido no backup: ${path_raw}" >&2
+        return 1
+        ;;
+    esac
+  done < <(tar -tzvvf "${archive}")
+}
+
 CHECKSUM_PATH="${ARCHIVE_PATH}.sha256"
 if [[ -f "${CHECKSUM_PATH}" ]]; then
-  echo "[1/3] Validando checksum SHA256..."
-  sha256sum -c "${CHECKSUM_PATH}"
+  echo "[1/4] Validando checksum SHA256..."
+  (
+    cd "$(dirname "${ARCHIVE_PATH}")"
+    sha256sum -c "$(basename "${CHECKSUM_PATH}")"
+  )
 else
-  echo "[AVISO] Arquivo .sha256 não encontrado. Validando apenas estrutura do tar..."
+  echo "[AVISO] Arquivo .sha256 não encontrado. Validando apenas estrutura e entradas do tar..."
 fi
 
-echo "[2/3] Validando integridade do arquivo compactado..."
+echo "[2/4] Validando integridade e segurança das entradas do arquivo compactado..."
 tar -tzf "${ARCHIVE_PATH}" >/dev/null
+validate_archive_entries "${ARCHIVE_PATH}"
 
-echo "[3/3] Restaurando arquivos em / e validando Nginx..."
-tar -xzf "${ARCHIVE_PATH}" -C /
+echo "[3/4] Extraindo para área temporária isolada e aplicando arquivos validados..."
+tar --no-same-owner -xzf "${ARCHIVE_PATH}" -C "${STAGING_DIR}"
 
+if [[ -d "${STAGING_DIR}/etc/nginx" ]]; then
+  install -d -m 0755 -o root -g root /etc/nginx
+  cp -a --no-dereference "${STAGING_DIR}/etc/nginx/." /etc/nginx/
+fi
+
+if [[ -d "${STAGING_DIR}/var/www/hardened-app" ]]; then
+  install -d -m 0755 -o root -g root /var/www/hardened-app
+  cp -a --no-dereference "${STAGING_DIR}/var/www/hardened-app/." /var/www/hardened-app/
+fi
+
+if [[ -d "${STAGING_DIR}/var/log/nginx" ]]; then
+  install -d -m 0755 -o root -g root /var/log/nginx
+  cp -a --no-dereference "${STAGING_DIR}/var/log/nginx/." /var/log/nginx/
+fi
+
+echo "[4/4] Validando configuração do Nginx e recarregando serviço..."
 if nginx -t; then
   systemctl reload nginx || systemctl restart nginx
-  echo "[SUCESSO] Restauração concluída e Nginx validado."
+  echo "[SUCESSO] Restauração concluída com segurança e Nginx validado."
 else
-  echo "[ERRO] Arquivos restaurados, mas nginx -t falhou. Verifique /etc/nginx."
+  echo "[ERRO] Arquivos aplicados em staging/destino, mas nginx -t falhou. Verifique /etc/nginx."
   exit 1
 fi
 RESTORE_EOF

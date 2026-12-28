@@ -6,7 +6,7 @@ set -euo pipefail
 # ==============================================================================
 # Responsabilidades:
 #   1. Validar existência de chave SSH antes de qualquer bloqueio.
-#   2. Configurar firewall UFW de forma idempotente (antes de alterar o SSH).
+#   2. Reconciliar firewall UFW sem reset destrutivo (antes de alterar o SSH).
 #   3. Aplicar hardening do OpenSSH com validação prévia (sshd -t) e rollback real.
 #   4. Configurar Fail2ban para proteção contra força bruta.
 # ==============================================================================
@@ -32,15 +32,54 @@ if [[ ! -s "${AUTH_KEYS}" ]]; then
   exit 1
 fi
 
-echo "[1/3] Configurando Firewall UFW (antes do SSH para evitar bloqueio de porta)..."
-# Reset garante idempotência total (remove portas antigas se SSH_PORT mudar)
-ufw --force reset >/dev/null
+ufw_rule_exists() {
+  local rule_spec="$1"
+  ufw status | grep -Eq "(^|[[:space:]])${rule_spec}([[:space:]]|\(v6\)|$)"
+}
+
+ensure_ufw_allow_rule() {
+  local rule_spec="$1"
+  local comment_label="$2"
+
+  if ufw_rule_exists "${rule_spec}"; then
+    echo "[INFO] Regra UFW já presente: ${rule_spec}"
+  else
+    ufw allow in "${rule_spec}" comment "${comment_label}"
+    echo "[OK] Regra UFW aplicada: ${rule_spec} (${comment_label})"
+  fi
+}
+
+cleanup_stale_managed_ssh_ports() {
+  local current_ssh_port="$1"
+  local line rule_num proto_port
+
+  # Remove apenas regras numeradas com comentário 'SSH Access' que não sejam a SSH_PORT atual
+  while IFS= read -r line; do
+    rule_num="$(printf '%s\n' "$line" | sed -n 's/^\[\([0-9]\+\)\].*/\1/p')"
+    [[ -z "${rule_num}" ]] && continue
+
+    if printf '%s\n' "$line" | grep -q '# SSH Access'; then
+      proto_port="$(printf '%s\n' "$line" | awk '{print $2}' | sed 's/(v6)//')"
+      if [[ "${proto_port}" != "${current_ssh_port}/tcp" ]]; then
+        ufw --force delete "${rule_num}" >/dev/null
+        echo "[INFO] Regra SSH anterior removida: ${proto_port}"
+      fi
+    fi
+  done < <(ufw status numbered | tac)
+}
+
+echo "[1/3] Reconciliando Firewall UFW sem reset (antes do SSH para evitar bloqueio de porta)..."
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow "${SSH_PORT}/tcp" comment 'SSH Access'
-ufw allow 80/tcp comment 'HTTP Web Traffic'
-ufw allow 443/tcp comment 'HTTPS Web Traffic'
-ufw --force enable
+ufw logging on
+
+# Garante a porta SSH nova antes de remover a antiga e antes de ativar o firewall
+ensure_ufw_allow_rule "${SSH_PORT}/tcp" "SSH Access"
+cleanup_stale_managed_ssh_ports "${SSH_PORT}"
+ensure_ufw_allow_rule "80/tcp" "HTTP Web Traffic"
+ensure_ufw_allow_rule "443/tcp" "HTTPS Web Traffic"
+
+ufw --force enable >/dev/null
 ufw status verbose
 
 echo "[2/3] Aplicando Hardening no OpenSSH com backup e rollback..."
