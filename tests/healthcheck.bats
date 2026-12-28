@@ -7,10 +7,12 @@ setup() {
   TEST_WORK="$BATS_TMPDIR/work_$$"
   MOCK_BIN="$TEST_WORK/bin"
   MOCK_BACKUP_DIR="$TEST_WORK/backups/nginx"
+  STAGE_SRC="$TEST_WORK/src"
 
-  mkdir -p "$MOCK_BIN" "$MOCK_BACKUP_DIR"
+  mkdir -p "$MOCK_BIN" "$MOCK_BACKUP_DIR" "$STAGE_SRC"
 
-  printf 'fake-nginx-backup-content\n' > "$MOCK_BACKUP_DIR/backup-srv-web-prod-01-20261228-020000.tar.gz"
+  printf 'fake-nginx-backup-content\n' > "$STAGE_SRC/sample.txt"
+  tar -czf "$MOCK_BACKUP_DIR/backup-srv-web-prod-01-20261228-020000.tar.gz" -C "$STAGE_SRC" sample.txt
   (
     cd "$MOCK_BACKUP_DIR" || exit 1
     sha256sum backup-srv-web-prod-01-20261228-020000.tar.gz > backup-srv-web-prod-01-20261228-020000.tar.gz.sha256
@@ -196,7 +198,10 @@ EOF
 }
 
 @test "Deve retornar CRIT (exit 1) quando o checksum SHA-256 do backup falhar" {
-  printf 'conteudo-adulterado\n' > "$MOCK_BACKUP_DIR/backup-srv-web-prod-01-20261228-020000.tar.gz"
+  local tamper_src="$TEST_WORK/tamper_src"
+  mkdir -p "$tamper_src"
+  printf 'conteudo-adulterado\n' > "$tamper_src/sample.txt"
+  tar -czf "$MOCK_BACKUP_DIR/backup-srv-web-prod-01-20261228-020000.tar.gz" -C "$tamper_src" sample.txt
 
   run bash "$SCRIPT_PATH"
 
