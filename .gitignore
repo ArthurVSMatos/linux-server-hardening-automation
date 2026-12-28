@@ -10,3 +10,6 @@ cat << 'EOF' > .gitignore
 *.key
 .DS_Store
 EOF
+
+
+.vagrant/

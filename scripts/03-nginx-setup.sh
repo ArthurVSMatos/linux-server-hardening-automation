@@ -6,7 +6,7 @@ set -euo pipefail
 # ==============================================================================
 # Responsabilidades:
 #   1. Fazer backup do estado atual do Nginx para rollback real em caso de falha.
-#   2. Aplicar cabeçalhos de segurança modernos e server_tokens off.
+#   2. Aplicar cabeçalhos de segurança modernos.
 #   3. Provisionar diretório web isolado e página estática customizada.
 #   4. Configurar Virtual Host, validar com nginx -t e recarregar o serviço.
 # ==============================================================================
@@ -84,7 +84,7 @@ rollback_nginx() {
 echo "[1/4] Configurando cabeçalhos de segurança globais no Nginx..."
 cat << 'SEC_EOF' > "${SECURITY_SNIPPET}"
 # Managed by linux-server-hardening-automation
-server_tokens off;
+
 
 add_header X-Frame-Options "SAMEORIGIN" always;
 add_header X-Content-Type-Options "nosniff" always;

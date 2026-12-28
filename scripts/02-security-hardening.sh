@@ -84,7 +84,8 @@ SSH_CONF
 # Instala o arquivo temporário com permissão correta (644) para validação do sshd -t
 install -m 0644 -o root -g root "${TMP_SSH_CONF}" "${SSH_HARDENING_FILE}"
 rm -f "${TMP_SSH_CONF}"
-
+# Garante diretório de privilege separation do OpenSSH (necessário em containers/VMs mínimas ou após reboot)
+install -d -m 0755 -o root -g root /run/sshd
 # Valida sintaxe e tenta recarregar o serviço; em caso de falha, executa rollback
 if sshd -t; then
   if systemctl reload ssh || systemctl restart ssh; then
