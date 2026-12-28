@@ -4,7 +4,7 @@
 
 Automação modular e idempotente em Bash para provisionamento padronizado, configuração de servidor web Nginx, segurança base e rotina de backup/restore em **Ubuntu Server 24.04 LTS**.
 
-O projeto aplica práticas de **Engenharia DevOps** de ponta a ponta — garantindo ambientes reproduzíveis, validação *Fail-Fast* antes de alterar o servidor, rollback automatizado em serviços críticos, observabilidade via logs e pipeline de CI para qualidade de código.
+O projeto aplica práticas de **Engenharia DevOps** de ponta a ponta — garantindo ambientes reproduzíveis, validação *Fail-Fast* antes de alterar o servidor, rollback automatizado em serviços críticos, observabilidade via logs, auditoria de saúde e pipeline de CI para qualidade de código e testes automatizados.
 
 ---
 
@@ -53,7 +53,7 @@ O orquestrador `install.sh` carrega e valida as configurações antes de executa
   - `BACKUP_DIR`: caminho absoluto restrito a diretórios seguros (`/var/backups`, `/opt`, `/srv`, `/mnt`, `/backup`) e sem *path traversal* (`..`).
   - `RETENTION_DAYS`: inteiro positivo entre `1` e `365`.
 - **Carregamento Seguro de Configuração (`load_env_safe`):** Em vez de executar `source .env` como root, o instalador lê o arquivo como texto puro, rejeita symlinks, valida o UID proprietário, exige permissão `600/400` e exporta apenas variáveis da allowlist.
-- **Integração Contínua (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e testes automatizados com **Bats** (`tests/install.bats`).
+- **Integração Contínua (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e testes automatizados com **Bats** (`tests/install.bats` e `tests/healthcheck.bats`), com fixtures `.tar.gz` reais e validação de integridade SHA-256.
 
 ---
 
@@ -65,14 +65,19 @@ linux-server-hardening-automation/
 │   └── workflows/
 │       └── ci.yml                  # Pipeline CI: bash -n, ShellCheck e testes Bats
 ├── docs/
-│   └── OPERACAO-E-RESTAURACAO.md   # Guia operacional, restore e troubleshooting
+│   ├── OPERACAO-E-RESTAURACAO.md   # Guia operacional, restore e troubleshooting
+│   ├── ufw-status.png              # Evidência do status do firewall UFW
+│   ├── nginx-response.png          # Evidência da resposta HTTP do Nginx
+│   └── idempotency.png             # Evidência de execução idempotente
 ├── scripts/
 │   ├── 01-system-setup.sh          # Provisionamento base, usuário admin e chave SSH
 │   ├── 02-security-hardening.sh    # UFW, OpenSSH com rollback e Fail2ban
 │   ├── 03-nginx-setup.sh           # Nginx, VHost, cabeçalhos e rollback
-│   └── 04-backup-automation.sh     # Backup atômico, SHA256, restore e Cron
+│   ├── 04-backup-automation.sh     # Backup atômico, SHA256, restore e Cron
+│   └── 05-healthcheck-audit.sh     # Auditoria e healthcheck de serviços e backup
 ├── tests/
-│   └── install.bats                # Testes automatizados de validação e Fail-Fast
+│   ├── install.bats                # Testes automatizados de validação e Fail-Fast
+│   └── healthcheck.bats            # Testes automatizados de healthcheck, backup e alertas
 ├── .env.example                    # Modelo de variáveis de ambiente
 ├── .gitignore                      # Impede versionamento do .env e artefatos locais
 ├── install.sh                      # Orquestrador principal do provisionamento
@@ -95,7 +100,7 @@ linux-server-hardening-automation/
 ### 1. Clonar o repositório e configurar o `.env`
 
 ```bash
-git clone [https://github.com/ArthurVSMatos/linux-server-hardening-automation.git](https://github.com/ArthurVSMatos/linux-server-hardening-automation.git)
+git clone https://github.com/ArthurVSMatos/linux-server-hardening-automation.git
 cd linux-server-hardening-automation
 
 cp .env.example .env
@@ -129,11 +134,14 @@ Para rodar a mesma suíte do GitHub Actions localmente antes de enviar commits:
 ```bash
 sudo apt-get update && sudo apt-get install -y shellcheck bats
 
-# Análise estática
-shellcheck -x --severity=warning install.sh scripts/*.sh
+# Validação de sintaxe
+bash -n install.sh && for s in scripts/*.sh; do bash -n "$s"; done
 
-# Testes automatizados de validação e Fail-Fast
-bats --tap tests/install.bats
+# Análise estática
+shellcheck -x --severity=warning install.sh scripts/*.sh tests/*.bats
+
+# Testes automatizados de validação, Fail-Fast e healthcheck (14 testes)
+bats --tap tests/install.bats tests/healthcheck.bats
 ```
 
 ---
@@ -151,7 +159,7 @@ sudo ufw status verbose
 sudo fail2ban-client status sshd
 
 # 3. Servidor Web e cabeçalhos HTTP
-curl -I [http://127.0.0.1:8080](http://127.0.0.1:8080)
+curl -I http://127.0.0.1:8080
 
 # 4. Integridade do backup (SHA256 + tar) e agendamento no Cron
 sudo ls -la /var/backups/nginx
@@ -165,41 +173,36 @@ sudo /usr/local/bin/server-restore.sh /var/backups/nginx/backup-<NOME>.tar.gz
 Para o passo a passo completo de operação, restauração e troubleshooting, consulte `docs/OPERACAO-E-RESTAURACAO.md`.
 
 ---
-### Validação de Idempotência e Convergência (`srv-web-prod-01`)
 
-A idempotência do pipeline foi comprovada na prática executando `sudo ./install.sh` duas vezes consecutivas no servidor `srv-web-prod-01` e conferindo o estado final após a re-execução:
+## Validação de Idempotência e Convergência (`srv-web-prod-01`)
 
-* **Re-execução sem falhas:** ambas as rodadas concluíram com sucesso, reaproveitando pacotes já instalados, preservando a política de `sudo` e mantendo o acesso e os serviços ativos.
-* **Sem duplicação de estado:** o arquivo `/home/devopsadmin/.ssh/authorized_keys` permaneceu com `1` linha e as regras do `ufw` (`22/tcp`, `80/tcp` e `443/tcp` em IPv4 e IPv6) permaneceram consistentes sem duplicatas.
-* **Auditoria pós-convergência:** `sudo /usr/local/bin/server-audit.sh` retornou `15 OK | 0 WARN | 0 CRIT`, confirmando serviços ativos, configuração válida do OpenSSH (`sshd -t`), jail `sshd` ativa no Fail2ban, resposta local HTTP `200` no Nginx, integridade SHA-256 do backup mais recente e uso de disco em `16%` em `/`.
+A idempotência do pipeline foi comprovada na prática executando `sudo ./install.sh` duas vezes consecutivas no servidor `srv-web-prod-01`, validando restauração via `/usr/local/bin/server-restore.sh` e conferindo o estado final após a re-execução:
+
+- **Re-execução sem falhas:** ambas as rodadas concluíram com sucesso, reaproveitando pacotes já instalados, preservando a política de `sudo` e mantendo o acesso e os serviços ativos.
+- **Sem duplicação de estado:** o arquivo `/home/devopsadmin/.ssh/authorized_keys` permaneceu com `1` linha e as regras do `ufw` (`22/tcp`, `80/tcp` e `443/tcp` em IPv4 e IPv6) permaneceram consistentes sem duplicatas.
+- **Auditoria pós-convergência:** `sudo /usr/local/bin/server-audit.sh` retornou `15 OK | 0 WARN | 0 CRIT`, confirmando serviços ativos, configuração válida do OpenSSH (`sshd -t`), jail `sshd` ativa no Fail2ban, resposta local HTTP `200` no Nginx, integridade SHA-256 do backup mais recente e uso de disco em `16%` em `/`.
+
+---
 
 ## Evidências de Execução
 
-
-
 **Status do Firewall (`ufw status verbose`):**
-
 
 ![UFW Status](docs/ufw-status.png)
 
-
-
 **Nginx respondendo (`curl -I` / navegador):**
-
 
 ![Nginx Response](docs/nginx-response.png)
 
-
-
 **Segunda execução consecutiva (Idempotência):**
 
-
 ![Idempotency](docs/idempotency.png)
+
 ---
 
 ## Auditoria, Healthcheck e Testes Automatizados
 
-O repositório conta com o script `scripts/05-healthcheck-audit.sh` (que pode ser instalado em `/usr/local/bin/server-audit.sh`) para auditar serviços críticos (`ufw`, `fail2ban`, `nginx`), regras de firewall (`22/tcp`, `80/tcp`, `443/tcp`), sintaxe do OpenSSH (`sshd -t`), jail `sshd` do Fail2ban, resposta HTTP local do Nginx, integridade SHA-256 do último backup em `/var/backups/nginx` e uso de disco (`/`).
+O repositório conta com o script `scripts/05-healthcheck-audit.sh` (instalado em `/usr/local/bin/server-audit.sh`) para auditar serviços críticos (`ufw`, `fail2ban`, `nginx`), regras de firewall (`22/tcp`, `80/tcp`, `443/tcp`), sintaxe do OpenSSH (`sshd -t`), jail `sshd` do Fail2ban, resposta HTTP local do Nginx, integridade SHA-256 e estrutura do último backup em `/var/backups/nginx` e uso de disco (`/`).
 
 ### Executar auditoria no servidor (`srv-web-prod-01`)
 
@@ -208,7 +211,7 @@ scp -P 2222 scripts/05-healthcheck-audit.sh devopsadmin@127.0.0.1:~/05-healthche
 ssh -p 2222 devopsadmin@127.0.0.1 "sudo install -o root -g root -m 0750 ~/05-healthcheck-audit.sh /usr/local/bin/server-audit.sh && rm -f ~/05-healthcheck-audit.sh && sudo /usr/local/bin/server-audit.sh"
 ```
 
-* Retorna **exit `0`** quando não há falhas críticas (`CRIT == 0`), mesmo que existam avisos (`WARN`), e **exit `1`** quando algum item crítico falha (`CRIT > 0`).
+- Retorna **exit `0`** quando não há falhas críticas (`CRIT == 0`), mesmo que existam avisos (`WARN`), e **exit `1`** quando algum item crítico falha (`CRIT > 0`).
 
 ### Rodar lint e suíte de testes local (Bats + ShellCheck)
 
@@ -218,7 +221,9 @@ shellcheck -x --severity=warning install.sh scripts/*.sh tests/*.bats
 bats --tap tests/install.bats tests/healthcheck.bats
 ```
 
-Essas mesmas validações de sintaxe, análise estática (`ShellCheck`) e testes (`Bats` em `tests/install.bats` e `tests/healthcheck.bats`) são executadas automaticamente no workflow em `.github/workflows/ci.yml`.
+Na suíte `tests/healthcheck.bats`, os cenários de backup geram arquivos `.tar.gz` reais no `setup()` e produzem um `.tar.gz` estruturalmente válido com conteúdo alterado no teste de falha de checksum SHA-256 para que a validação de integridade (`sha256sum -c`) seja testada de ponta a ponta. Essas mesmas verificações rodam automaticamente no workflow em `.github/workflows/ci.yml`.
+
+---
 
 ## Limitações Conhecidas
 
@@ -232,8 +237,8 @@ Essas mesmas validações de sintaxe, análise estática (`ShellCheck`) e testes
 
 - [x] Proteção contra symlinks e validação de ownership nos arquivos `.env` e `.env.example`.
 - [x] Criação explícita dos arquivos de log com permissão restrita (`chmod 600`).
-- [x] Pipeline de CI com GitHub Actions + ShellCheck + testes automatizados com Bats.
+- [x] Pipeline de CI com GitHub Actions + ShellCheck + testes automatizados com Bats (`install.bats` e `healthcheck.bats`).
 - [x] Rollback real para OpenSSH e Nginx + rotina operacional de restore com checksum SHA256.
+- [x] Script de healthcheck e auditoria automatizada de serviços e segurança (`05-healthcheck-audit.sh`).
 - [ ] Configuração automatizada de HTTPS/TLS no Nginx (Let's Encrypt / Certbot).
 - [ ] Replicação remota de backups fora do host de origem.
-- [x] Script de healthcheck e auditoria automatizada de serviços e segurança.
