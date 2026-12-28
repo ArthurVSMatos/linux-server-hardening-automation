@@ -162,12 +162,17 @@ sudo /usr/local/bin/server-restore.sh /var/backups/nginx/backup-<NOME>.tar.gz
 
 ## Evidências de Execução
 
-> *(Adicione aqui os prints salvos na pasta `docs/` após rodar o provisionamento na VM)*
->
-> * **Status do Firewall (`ufw status verbose`):** `![UFW Status](docs/ufw-status.png)`
-> * **Nginx respondendo (`curl -I` / navegador):** `![Nginx Response](docs/nginx-response.png)`
-> * **Segunda execução consecutiva (Idempotência):** `![Idempotency](docs/idempotency.png)`
+* **Status do Firewall (`ufw status verbose`):**
 
+![UFW Status](docs/ufw-status.png)
+
+* **Nginx respondendo (`curl -I` / navegador):**
+
+![Nginx Response](docs/nginx-response.png)
+
+* **Segunda execução consecutiva (Idempotência):**
+
+![Idempotency](docs/idempotency.png)
 ---
 
 ## Limitações Conhecidas
