@@ -5,7 +5,7 @@ set -euo pipefail
 # 03-nginx-setup.sh - Provisionamento e Hardening do Nginx
 # ==============================================================================
 # Responsabilidades:
-#   1. Fazer backup do estado atual do Nginx para rollback real em caso de falha.
+#   1. Fazer backup do estado atual do Nginx e do webroot para rollback real.
 #   2. Aplicar cabeçalhos de segurança modernos.
 #   3. Provisionar diretório web isolado e página estática customizada.
 #   4. Configurar Virtual Host, validar com nginx -t e recarregar o serviço.
@@ -24,12 +24,13 @@ NGINX_CONF_ENAB="/etc/nginx/sites-enabled/hardened-app"
 NGINX_DEFAULT_ENAB="/etc/nginx/sites-enabled/default"
 SECURITY_SNIPPET="/etc/nginx/conf.d/99-security-headers.conf"
 
-# Diretório temporário para backup do estado anterior do Nginx
+# Diretório temporário para backup do estado anterior do Nginx e do webroot
 BACKUP_STATE_DIR="$(mktemp -d)"
 HAD_DEFAULT_LINK="false"
 HAD_AVAIL_CONF="false"
 HAD_ENAB_LINK="false"
 HAD_SEC_SNIPPET="false"
+HAD_WEB_ROOT="false"
 
 # Salva o estado atual antes de qualquer modificação
 if [[ -L "${NGINX_DEFAULT_ENAB}" || -f "${NGINX_DEFAULT_ENAB}" ]]; then
@@ -52,9 +53,15 @@ if [[ -f "${SECURITY_SNIPPET}" ]]; then
   cp -a "${SECURITY_SNIPPET}" "${BACKUP_STATE_DIR}/99-security-headers.conf"
 fi
 
-# Função de rollback real: restaura exatamente os arquivos e links anteriores
+if [[ -d "${WEB_ROOT}" ]]; then
+  HAD_WEB_ROOT="true"
+  install -d -m 0755 -o root -g root "${BACKUP_STATE_DIR}/webroot"
+  cp -a --no-dereference "${WEB_ROOT}/." "${BACKUP_STATE_DIR}/webroot/"
+fi
+
+# Função de rollback real: restaura arquivos, links e webroot anteriores
 rollback_nginx() {
-  echo "[ROLLBACK] Restaurando configuração anterior do Nginx..."
+  echo "[ROLLBACK] Restaurando configuração anterior do Nginx e do webroot..."
 
   if [[ "${HAD_SEC_SNIPPET}" == "true" ]]; then
     cp -a "${BACKUP_STATE_DIR}/99-security-headers.conf" "${SECURITY_SNIPPET}"
@@ -78,7 +85,21 @@ rollback_nginx() {
     cp -a "${BACKUP_STATE_DIR}/default" "${NGINX_DEFAULT_ENAB}"
   fi
 
-  rm -rf "${BACKUP_STATE_DIR}"
+  if [[ "${HAD_WEB_ROOT}" == "true" ]]; then
+    install -d -m 0755 -o www-data -g www-data "${WEB_ROOT}"
+    rm -rf -- "${WEB_ROOT:?}/"*
+    cp -a --no-dereference "${BACKUP_STATE_DIR}/webroot/." "${WEB_ROOT}/"
+    chown -R www-data:www-data "${WEB_ROOT}"
+    chmod -R 755 "${WEB_ROOT}"
+  else
+    rm -rf -- "${WEB_ROOT}"
+  fi
+
+  if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx || systemctl restart nginx || true
+  fi
+
+  rm -rf -- "${BACKUP_STATE_DIR}"
 }
 
 echo "[1/4] Configurando cabeçalhos de segurança globais no Nginx..."
@@ -159,7 +180,7 @@ ln -sf "${NGINX_CONF_AVAIL}" "${NGINX_CONF_ENAB}"
 echo "[4/4] Validando sintaxe e recarregando Nginx..."
 if nginx -t; then
   if systemctl enable nginx && (systemctl reload nginx || systemctl restart nginx); then
-    rm -rf "${BACKUP_STATE_DIR}"
+    rm -rf -- "${BACKUP_STATE_DIR}"
     echo "[OK] Nginx validado e em execução."
   else
     echo "[ERRO] Falha ao recarregar/reiniciar o Nginx."

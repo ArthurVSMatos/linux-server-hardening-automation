@@ -6,6 +6,7 @@ WARN_COUNT=0
 CRIT_COUNT=0
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/nginx}"
+BACKUP_MAX_AGE_HOURS="${BACKUP_MAX_AGE_HOURS:-48}"
 ADMIN_USER="${ADMIN_USER:-devopsadmin}"
 DISK_WARN_PCT="${DISK_WARN_PCT:-80}"
 DISK_CRIT_PCT="${DISK_CRIT_PCT:-90}"
@@ -111,23 +112,46 @@ check_backup() {
   fi
   pass "backup:dir" "diretório $BACKUP_DIR presente"
 
-  local latest_tgz latest_sha
-  latest_tgz="$(ls -1t "$BACKUP_DIR"/backup-*.tar.gz 2>/dev/null | head -n 1 || true)"
-  if [[ -z "$latest_tgz" ]]; then
-    fail "backup:archive" "nenhum arquivo backup-*.tar.gz encontrado"
+  local latest_tgz latest_sha now_epoch mtime_epoch age_hours
+  latest_tgz="$(
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null \
+      | sort -nr \
+      | head -n 1 \
+      | cut -d' ' -f2- || true
+  )"
+
+  if [[ -z "$latest_tgz" || ! -s "$latest_tgz" ]]; then
+    fail "backup:archive" "nenhum arquivo backup-*.tar.gz válido encontrado"
     return
   fi
+
+  if ! tar -tzf "$latest_tgz" >/dev/null 2>&1; then
+    fail "backup:archive" "arquivo corrompido ou ilegível: $(basename "$latest_tgz")"
+    return
+  fi
+  pass "backup:archive" "estrutura íntegra em $(basename "$latest_tgz")"
 
   latest_sha="${latest_tgz}.sha256"
-  if [[ ! -f "$latest_sha" ]]; then
-    fail "backup:sha256" "checksum ausente para $(basename "$latest_tgz")"
+  if [[ ! -s "$latest_sha" ]]; then
+    fail "backup:sha256" "checksum ausente ou vazio para $(basename "$latest_tgz")"
     return
   fi
 
-  if (cd "$BACKUP_DIR" && sha256sum -c "$(basename "$latest_sha")" >/dev/null 2>&1); then
+  if (cd "$(dirname "$latest_tgz")" && sha256sum -c "$(basename "$latest_sha")" >/dev/null 2>&1); then
     pass "backup:sha256" "integridade confirmada em $(basename "$latest_tgz")"
   else
     fail "backup:sha256" "checksum inválido em $(basename "$latest_tgz")"
+    return
+  fi
+
+  now_epoch="$(date +%s)"
+  mtime_epoch="$(stat -c %Y "$latest_tgz")"
+  age_hours="$(( (now_epoch - mtime_epoch) / 3600 ))"
+
+  if (( age_hours > BACKUP_MAX_AGE_HOURS )); then
+    warn "backup:age" "último backup tem ${age_hours}h (limite: ${BACKUP_MAX_AGE_HOURS}h)"
+  else
+    pass "backup:age" "idade de ${age_hours}h (limite: ${BACKUP_MAX_AGE_HOURS}h)"
   fi
 }
 

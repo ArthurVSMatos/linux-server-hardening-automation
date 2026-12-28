@@ -62,7 +62,8 @@ fi
 SUDOERS_FILE="/etc/sudoers.d/90-${ADMIN_USER}-nopasswd"
 if [[ "${ENABLE_SUDO_NOPASSWD}" == "true" ]]; then
   TMP_SUDOERS="$(mktemp)"
-  echo "${ADMIN_USER} ALL=(ALL) NOPASSWD:ALL" > "${TMP_SUDOERS}"
+  chmod 0440 "${TMP_SUDOERS}"
+  printf '%s ALL=(ALL) NOPASSWD:ALL\n' "${ADMIN_USER}" > "${TMP_SUDOERS}"
 
   # Valida a sintaxe antes de mover para /etc/sudoers.d/ (evita quebrar o sudo)
   if visudo -cf "${TMP_SUDOERS}" >/dev/null; then
@@ -76,7 +77,7 @@ if [[ "${ENABLE_SUDO_NOPASSWD}" == "true" ]]; then
   fi
 else
   # Garante remoção caso tenha sido ativado anteriormente e depois revertido
-  if [[ -f "${SUDOERS_FILE}" ]]; then
+  if [[ -e "${SUDOERS_FILE}" ]]; then
     rm -f "${SUDOERS_FILE}"
     echo "[OK] Regra NOPASSWD removida (${SUDOERS_FILE}). Sudo exige senha."
   else
@@ -94,11 +95,10 @@ fi
 SSH_DIR="${USER_HOME}/.ssh"
 AUTH_KEYS="${SSH_DIR}/authorized_keys"
 
-mkdir -p "${SSH_DIR}"
+install -d -m 0700 -o "${ADMIN_USER}" -g "${ADMIN_USER}" "${SSH_DIR}"
 touch "${AUTH_KEYS}"
-chmod 700 "${SSH_DIR}"
-chmod 600 "${AUTH_KEYS}"
-chown -R "${ADMIN_USER}:${ADMIN_USER}" "${SSH_DIR}"
+chown "${ADMIN_USER}:${ADMIN_USER}" "${AUTH_KEYS}"
+chmod 0600 "${AUTH_KEYS}"
 
 if [[ -n "${SSH_PUBLIC_KEY:-}" ]]; then
   if ! grep -qxF "${SSH_PUBLIC_KEY}" "${AUTH_KEYS}"; then

@@ -5,7 +5,7 @@ set -euo pipefail
 # 04-backup-automation.sh - Continuidade, Integridade, Retenção e Restore
 # ==============================================================================
 # Responsabilidades:
-#   1. Preparar diretório de backups (700) e preservar arquivo de log (600).
+#   1. Validar variáveis de ambiente e preparar diretório de backups (700) e log (600).
 #   2. Criar script de backup atômico com validação (tar -tzf) e SHA256.
 #   3. Criar script operacional seguro de restore (/usr/local/bin/server-restore.sh).
 #   4. Agendar execução diária no Cron e rodar um teste imediato.
@@ -19,6 +19,19 @@ fi
 : "${SERVER_NAME:?Variável SERVER_NAME não definida}"
 : "${BACKUP_DIR:?Variável BACKUP_DIR não definida}"
 : "${RETENTION_DAYS:?Variável RETENTION_DAYS não definida}"
+
+# Valida RETENTION_DAYS como inteiro não-negativo
+if [[ ! "${RETENTION_DAYS}" =~ ^[0-9]+$ ]]; then
+  echo "[ERRO] RETENTION_DAYS inválida ('${RETENTION_DAYS}'). Informe um número inteiro >= 0."
+  exit 1
+fi
+
+# Sanitiza SERVER_NAME para evitar caracteres problemáticos em nomes de arquivo
+SAFE_SERVER_NAME="$(printf '%s' "${SERVER_NAME}" | tr -cs 'A-Za-z0-9._-' '_')"
+if [[ -z "${SAFE_SERVER_NAME}" ]]; then
+  echo "[ERRO] SERVER_NAME inválida ('${SERVER_NAME}')."
+  exit 1
+fi
 
 BACKUP_SCRIPT="/usr/local/bin/server-backup.sh"
 RESTORE_SCRIPT="/usr/local/bin/server-restore.sh"
@@ -47,7 +60,7 @@ cat << BACKUP_EOF > "${BACKUP_SCRIPT}"
 #!/usr/bin/env bash
 set -euo pipefail
 
-SERVER_NAME="${SERVER_NAME}"
+SERVER_NAME="${SAFE_SERVER_NAME}"
 BACKUP_DIR="${BACKUP_DIR}"
 RETENTION_DAYS="${RETENTION_DAYS}"
 TIMESTAMP=\$(date '+%Y%m%d-%H%M%S')
@@ -64,11 +77,23 @@ trap cleanup EXIT
 
 echo "[\$(date '+%Y-%m-%d %H:%M:%S')] Iniciando backup: \${ARCHIVE_NAME}"
 
+# Monta lista de caminhos existentes a incluir no backup (evita falha se algum diretório não existir)
+BACKUP_TARGETS=()
+for target in /etc/nginx /var/www/hardened-app /var/log/nginx; do
+  if [[ -e "\${target}" ]]; then
+    BACKUP_TARGETS+=("\${target}")
+  else
+    echo "[AVISO] Caminho não encontrado, ignorando: \${target}"
+  fi
+done
+
+if [[ "\${#BACKUP_TARGETS[@]}" -eq 0 ]]; then
+  echo "[ERRO] Nenhum caminho válido encontrado para backup."
+  exit 1
+fi
+
 # Compacta configurações, aplicação web e logs do Nginx em arquivo temporário
-tar -czf "\${TMP_ARCHIVE}" --warning=no-file-changed \
-  /etc/nginx \
-  /var/www/hardened-app \
-  /var/log/nginx
+tar -czf "\${TMP_ARCHIVE}" --warning=no-file-changed "\${BACKUP_TARGETS[@]}"
 
 # Valida integridade do arquivo gerado antes de promovê-lo a backup válido
 if ! tar -tzf "\${TMP_ARCHIVE}" >/dev/null; then
@@ -84,7 +109,7 @@ sha256sum "\${ARCHIVE_PATH}" > "\${CHECKSUM_PATH}"
 chmod 600 "\${CHECKSUM_PATH}"
 
 # Aplica política de retenção somente após o novo backup ser validado
-find "\${BACKUP_DIR}" -type f \( -name "backup-*.tar.gz" -o -name "backup-*.tar.gz.sha256" \) -mtime +"\${RETENTION_DAYS}" -delete
+find "\${BACKUP_DIR}" -type f \( -name "backup-*.tar.gz" -o -name "backup-*.tar.gz.sha256" \) -mtime "+\${RETENTION_DAYS}" -delete
 
 echo "[\$(date '+%Y-%m-%d %H:%M:%S')] Backup validado e concluído: \${ARCHIVE_PATH} (\$(du -h "\${ARCHIVE_PATH}" | cut -f1))"
 BACKUP_EOF
