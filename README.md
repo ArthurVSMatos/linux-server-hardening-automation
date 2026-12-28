@@ -33,25 +33,25 @@ O orquestrador `install.sh` carrega e valida as configurações antes de executa
 | :--- | :--- | :--- |
 | `install.sh` | Orquestração e validação de entrada | Parser próprio de `.env` (sem `source`/`eval`), bloqueio de symlinks, validação de proprietário (UID), exigência de `chmod 600/400`, allowlist de variáveis, validação semântica *Fail-Fast* e log centralizado em `/var/log/server-provisioning.log` (`chmod 600`). |
 | `01-system-setup.sh` | Provisionamento base do sistema | Definição de hostname, atualização não-interativa (`apt`), pacotes essenciais (`nginx`, `ufw`, `fail2ban`, `htop`, etc.), criação idempotente do usuário admin, resolução de home via `getent passwd` (sem `eval`), sudo configurável (`ENABLE_SUDO_NOPASSWD=false` com validação `visudo -cf`) e injeção de chave pública Ed25519. |
-| `02-security-hardening.sh` | Acesso remoto e rede | Firewall UFW aplicado **antes** do SSH (com `ufw --force reset` para idempotência total), configuração do OpenSSH (`/etc/ssh/sshd_config.d/99-hardening.conf` com `sshd -t` e **rollback real** em caso de falha) e Fail2ban ajustado para Python 3.12 no Ubuntu 24.04. |
-| `03-nginx-setup.sh` | Servidor Web | `server_tokens off`, cabeçalhos HTTP modernos (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), diretório isolado (`/var/www/hardened-app`), bloqueio de arquivos ocultos (`.env`, `.git`), página de status customizada e **rollback completo** se `nginx -t` ou o reload falhar. |
-| `04-backup-automation.sh` | Continuidade, retenção e restore | Backup atômico (`.tmp` → validação `tar -tzf` → `.tar.gz` + `.sha256`) de `/etc/nginx`, `/var/www/hardened-app` e `/var/log/nginx`; retenção aplicada apenas após backup validado; script operacional `/usr/local/bin/server-restore.sh`; permissões restritas (`700` no diretório, `600` nos arquivos/logs) e agendamento diário às 02:00 via `/etc/cron.d/server-backup`. |
+| `02-security-hardening.sh` | Acesso remoto e rede | Firewall UFW aplicado antes do SSH (com `ufw --force reset` para idempotência total), configuração do OpenSSH (`/etc/ssh/sshd_config.d/99-hardening.conf` com `sshd -t` e rollback real em caso de falha) e Fail2ban ajustado para Python 3.12 no Ubuntu 24.04. |
+| `03-nginx-setup.sh` | Servidor Web | `server_tokens off`, cabeçalhos HTTP modernos (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), diretório isolado (`/var/www/hardened-app`), bloqueio de arquivos ocultos (`.env`, `.git`), página de status customizada e rollback completo se `nginx -t` ou o reload falhar. |
+| `04-backup-automation.sh` | Continuidade, retenção e restore | Backup atômico (`.tmp` -> validação `tar -tzf` -> `.tar.gz` + `.sha256`) de `/etc/nginx`, `/var/www/hardened-app` e `/var/log/nginx`; retenção aplicada apenas após backup validado; script operacional `/usr/local/bin/server-restore.sh`; permissões restritas (`700` no diretório, `600` nos arquivos/logs) e agendamento diário às 02:00 via `/etc/cron.d/server-backup`. |
 
 ---
 
 ## Práticas de Engenharia DevOps Aplicadas
 
-* **Idempotência Real:** Todos os módulos podem ser reexecutados múltiplas vezes no mesmo servidor produzindo o mesmo estado final — incluindo reconciliação de `sudoers`, reset limpo de regras UFW e recriação previsível de configs e cronjobs.
-* **Confiabilidade e Rollback:** Alterações críticas em OpenSSH e Nginx são validadas antes da aplicação (`sshd -t`, `nginx -t`, `visudo -cf`) e contam com restauração automática da configuração anterior em caso de falha, evitando indisponibilidade ou perda de acesso ao servidor.
-* **Execução Fail-Fast (`validate_env_semantics`):** Antes de modificar qualquer recurso no servidor, o orquestrador valida o contrato de todas as variáveis de ambiente:
-  * `SERVER_NAME`: hostname válido conforme RFC 1123 (máx. 253 caracteres).
-  * `ADMIN_USER`: padrão POSIX de usuário Linux (bloqueando `root`).
-  * `SSH_PORT`: inteiro válido entre `1` e `65535`.
-  * `SSH_PUBLIC_KEY`: formato válido de chave pública OpenSSH (`ssh-ed25519`, `ssh-rsa` ou `ecdsa-sha2-nistp*`).
-  * `BACKUP_DIR`: caminho absoluto restrito a diretórios seguros (`/var/backups`, `/opt`, `/srv`, `/mnt`, `/backup`) e sem *path traversal* (`..`).
-  * `RETENTION_DAYS`: inteiro positivo entre `1` e `365`.
-* **Carregamento Seguro de Configuração (`load_env_safe`):** Em vez de executar `source .env` como root, o instalador lê o arquivo como texto puro, rejeita symlinks, valida o UID proprietário, exige permissão `600/400` e exporta apenas variáveis da allowlist.
-* **Integração Contínua (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e testes automatizados com **Bats** (`tests/install.bats`).
+- **Idempotência Real:** Todos os módulos podem ser reexecutados múltiplas vezes no mesmo servidor produzindo o mesmo estado final — incluindo reconciliação de `sudoers`, reset limpo de regras UFW e recriação previsível de configs e cronjobs.
+- **Confiabilidade e Rollback:** Alterações críticas em OpenSSH e Nginx são validadas antes da aplicação (`sshd -t`, `nginx -t`, `visudo -cf`) e contam com restauração automática da configuração anterior em caso de falha, evitando indisponibilidade ou perda de acesso ao servidor.
+- **Execução Fail-Fast (`validate_env_semantics`):** Antes de modificar qualquer recurso no servidor, o orquestrador valida o contrato de todas as variáveis de ambiente:
+  - `SERVER_NAME`: hostname válido conforme RFC 1123 (máx. 253 caracteres).
+  - `ADMIN_USER`: padrão POSIX de usuário Linux (bloqueando `root`).
+  - `SSH_PORT`: inteiro válido entre `1` e `65535`.
+  - `SSH_PUBLIC_KEY`: formato válido de chave pública OpenSSH (`ssh-ed25519`, `ssh-rsa` ou `ecdsa-sha2-nistp*`).
+  - `BACKUP_DIR`: caminho absoluto restrito a diretórios seguros (`/var/backups`, `/opt`, `/srv`, `/mnt`, `/backup`) e sem *path traversal* (`..`).
+  - `RETENTION_DAYS`: inteiro positivo entre `1` e `365`.
+- **Carregamento Seguro de Configuração (`load_env_safe`):** Em vez de executar `source .env` como root, o instalador lê o arquivo como texto puro, rejeita symlinks, valida o UID proprietário, exige permissão `600/400` e exporta apenas variáveis da allowlist.
+- **Integração Contínua (GitHub Actions):** Todo push ou Pull Request em `main` executa validação de sintaxe (`bash -n`), análise estática com **ShellCheck** (`--severity=warning`) e testes automatizados com **Bats** (`tests/install.bats`).
 
 ---
 
@@ -62,6 +62,8 @@ linux-server-hardening-automation/
 ├── .github/
 │   └── workflows/
 │       └── ci.yml                  # Pipeline CI: bash -n, ShellCheck e testes Bats
+├── docs/
+│   └── OPERACAO-E-RESTAURACAO.md   # Guia operacional, restore e troubleshooting
 ├── scripts/
 │   ├── 01-system-setup.sh          # Provisionamento base, usuário admin e chave SSH
 │   ├── 02-security-hardening.sh    # UFW, OpenSSH com rollback e Fail2ban
@@ -72,17 +74,17 @@ linux-server-hardening-automation/
 ├── .env.example                    # Modelo de variáveis de ambiente
 ├── .gitignore                      # Impede versionamento do .env e artefatos locais
 ├── install.sh                      # Orquestrador principal do provisionamento
-└── README.md                       # Documentação do projeto
+└── README.md                       # Documentação principal do projeto
 ```
 
 ---
 
 ## Pré-requisitos
 
-* Servidor ou VM com **Ubuntu Server 24.04 LTS**.
-* Acesso SSH inicial com privilégios `sudo`.
-* Par de chaves SSH Ed25519 gerado na máquina local (`ssh-keygen -t ed25519`).
-* *Ambiente de laboratório:* VM Ubuntu Server 24.04 LTS no VirtualBox/Vagrant com redirecionamento de portas (`2222 -> 22` para SSH e `8080 -> 80` para HTTP).
+- Servidor ou VM com **Ubuntu Server 24.04 LTS**.
+- Acesso SSH inicial com privilégios `sudo`.
+- Par de chaves SSH Ed25519 gerado na máquina local (`ssh-keygen -t ed25519`).
+- Ambiente de laboratório: VM Ubuntu Server 24.04 LTS no VirtualBox/Vagrant com redirecionamento de portas (`2222 -> 22` para SSH e `8080 -> 80` para HTTP).
 
 ---
 
@@ -158,36 +160,48 @@ cat /etc/cron.d/server-backup
 sudo /usr/local/bin/server-restore.sh /var/backups/nginx/backup-<NOME>.tar.gz
 ```
 
+Para o passo a passo completo de operação, restauração e troubleshooting, consulte `docs/OPERACAO-E-RESTAURACAO.md`.
+
 ---
 
 ## Evidências de Execução
 
-* **Status do Firewall (`ufw status verbose`):**
+
+
+**Status do Firewall (`ufw status verbose`):**
+
 
 ![UFW Status](docs/ufw-status.png)
 
-* **Nginx respondendo (`curl -I` / navegador):**
+
+
+**Nginx respondendo (`curl -I` / navegador):**
+
 
 ![Nginx Response](docs/nginx-response.png)
 
-* **Segunda execução consecutiva (Idempotência):**
+
+
+**Segunda execução consecutiva (Idempotência):**
+
 
 ![Idempotency](docs/idempotency.png)
 ---
 
 ## Limitações Conhecidas
 
-* Projetado e testado especificamente para **Ubuntu Server 24.04 LTS** (não suporta distribuições baseadas em RPM/Rocky Linux sem adaptação de gerenciador de pacotes e firewall).
-* O Nginx é provisionado em HTTP (porta 80); ambientes públicos de produção exigem terminação TLS/HTTPS (ex.: Certbot/Let's Encrypt com domínio válido).
-* Os backups são armazenados localmente no servidor; em produção devem ser replicados para armazenamento externo (ex.: S3, rsync remoto ou object storage).
+- Projetado e testado especificamente para **Ubuntu Server 24.04 LTS** (não suporta distribuições baseadas em RPM/Rocky Linux sem adaptação de gerenciador de pacotes e firewall).
+- O Nginx é provisionado em HTTP (porta 80); ambientes públicos de produção exigem terminação TLS/HTTPS (ex.: Certbot/Let's Encrypt com domínio válido).
+- Os backups são armazenados localmente no servidor; em produção devem ser replicados para armazenamento externo (ex.: S3, rsync remoto ou object storage).
 
 ---
 
 ## Roadmap
 
-* [x] Proteção contra symlinks e validação de ownership nos arquivos `.env` e `.env.example`.
-* [x] Criação explícita dos arquivos de log com permissão restrita (`chmod 600`).
-* [x] Pipeline de CI com GitHub Actions + ShellCheck + testes automatizados com Bats.
-* [x] Rollback real para OpenSSH e Nginx + rotina operacional de restore com checksum SHA256.
-* [ ] Configuração de HTTPS/TLS no Nginx (Let's Encrypt).
-* [ ] Script de healthcheck e auditoria automatizada dos serviços.
+- [x] Proteção contra symlinks e validação de ownership nos arquivos `.env` e `.env.example`.
+- [x] Criação explícita dos arquivos de log com permissão restrita (`chmod 600`).
+- [x] Pipeline de CI com GitHub Actions + ShellCheck + testes automatizados com Bats.
+- [x] Rollback real para OpenSSH e Nginx + rotina operacional de restore com checksum SHA256.
+- [ ] Configuração automatizada de HTTPS/TLS no Nginx (Let's Encrypt / Certbot).
+- [ ] Replicação remota de backups fora do host de origem.
+- [ ] Script de healthcheck e auditoria automatizada de serviços e segurança.
