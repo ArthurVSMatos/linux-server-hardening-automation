@@ -20,14 +20,15 @@ flowchart TD
     M1 --> M2["02-security-hardening.sh<br/>UFW, OpenSSH com rollback e Fail2ban"]
     M2 --> M3["03-nginx-setup.sh<br/>Nginx, headers, VHost e rollback"]
     M3 --> M4["04-backup-automation.sh<br/>Backup atômico, SHA256, Restore e Cron 02:00"]
-    M4 --> Z["Servidor Provisionado e Pronto para Operação"]
+    M4 --> M5["05-healthcheck-audit.sh<br/>Auditoria de serviços, UFW, SSH, Fail2ban, Nginx, backup e disco"]
+    M5 --> Z["Servidor Provisionado, Auditado e Pronto para Operação"]
 ```
 
 ---
 
 ## Arquitetura e Módulos
 
-O orquestrador `install.sh` carrega e valida as configurações antes de executar sequencialmente os módulos numerados em `scripts/` sob `set -euo pipefail`:
+O orquestrador `install.sh` carrega e valida as configurações antes de executar sequencialmente os módulos numerados em `scripts/` sob `set -euo pipefail`, além de contar com o script `05-healthcheck-audit.sh` para auditoria contínua e validação de saúde do host:
 
 | Módulo | Responsabilidade | Principais Controles Aplicados |
 | :--- | :--- | :--- |
@@ -36,6 +37,7 @@ O orquestrador `install.sh` carrega e valida as configurações antes de executa
 | `02-security-hardening.sh` | Acesso remoto e rede | Firewall UFW aplicado antes do SSH (com `ufw --force reset` para idempotência total), configuração do OpenSSH (`/etc/ssh/sshd_config.d/99-hardening.conf` com `sshd -t` e rollback real em caso de falha) e Fail2ban ajustado para Python 3.12 no Ubuntu 24.04. |
 | `03-nginx-setup.sh` | Servidor Web | `server_tokens off`, cabeçalhos HTTP modernos (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`), diretório isolado (`/var/www/hardened-app`), bloqueio de arquivos ocultos (`.env`, `.git`), página de status customizada e rollback completo se `nginx -t` ou o reload falhar. |
 | `04-backup-automation.sh` | Continuidade, retenção e restore | Backup atômico (`.tmp` -> validação `tar -tzf` -> `.tar.gz` + `.sha256`) de `/etc/nginx`, `/var/www/hardened-app` e `/var/log/nginx`; retenção aplicada apenas após backup validado; script operacional `/usr/local/bin/server-restore.sh`; permissões restritas (`700` no diretório, `600` nos arquivos/logs) e agendamento diário às 02:00 via `/etc/cron.d/server-backup`. |
+| `05-healthcheck-audit.sh` | Auditoria e healthcheck operacional | Verificação de usuário admin, estado dos serviços (`ufw`, `fail2ban`, `nginx`), status e regras do UFW (`22/tcp`, `80/tcp`, `443/tcp`), validação `sshd -t`, jail `sshd` do Fail2ban, sintaxe e HTTP local do Nginx, integridade SHA-256 do último backup e uso de disco (`/`) com thresholds `WARN`/`CRIT` e exit code `0`/`1`. |
 
 ---
 
