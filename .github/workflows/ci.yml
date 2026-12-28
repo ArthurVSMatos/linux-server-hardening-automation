@@ -23,10 +23,10 @@ jobs:
 
       - name: Análise estática com ShellCheck
         run: |
-          shellcheck -x --severity=warning install.sh scripts/*.sh
+          shellcheck -x --severity=warning install.sh scripts/*.sh tests/*.bats
 
   bats-tests:
-    name: Bats Security & Fail-Fast Tests
+    name: Bats Security, Fail-Fast & Healthcheck Tests
     runs-on: ubuntu-latest
     needs: static-analysis
     steps:
@@ -39,4 +39,4 @@ jobs:
           sudo apt-get install -y -qq bats
 
       - name: Executar testes automatizados
-        run: bats --tap tests/install.bats
+        run: bats --tap tests/install.bats tests/healthcheck.bats
