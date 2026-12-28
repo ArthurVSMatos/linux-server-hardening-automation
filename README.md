@@ -165,6 +165,13 @@ sudo /usr/local/bin/server-restore.sh /var/backups/nginx/backup-<NOME>.tar.gz
 Para o passo a passo completo de operação, restauração e troubleshooting, consulte `docs/OPERACAO-E-RESTAURACAO.md`.
 
 ---
+### Validação de Idempotência e Convergência (`srv-web-prod-01`)
+
+A idempotência do pipeline foi comprovada na prática executando `sudo ./install.sh` duas vezes consecutivas no servidor `srv-web-prod-01` e conferindo o estado final após a re-execução:
+
+* **Re-execução sem falhas:** ambas as rodadas concluíram com sucesso, reaproveitando pacotes já instalados, preservando a política de `sudo` e mantendo o acesso e os serviços ativos.
+* **Sem duplicação de estado:** o arquivo `/home/devopsadmin/.ssh/authorized_keys` permaneceu com `1` linha e as regras do `ufw` (`22/tcp`, `80/tcp` e `443/tcp` em IPv4 e IPv6) permaneceram consistentes sem duplicatas.
+* **Auditoria pós-convergência:** `sudo /usr/local/bin/server-audit.sh` retornou `15 OK | 0 WARN | 0 CRIT`, confirmando serviços ativos, configuração válida do OpenSSH (`sshd -t`), jail `sshd` ativa no Fail2ban, resposta local HTTP `200` no Nginx, integridade SHA-256 do backup mais recente e uso de disco em `16%` em `/`.
 
 ## Evidências de Execução
 
